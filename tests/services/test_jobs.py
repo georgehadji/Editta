@@ -135,8 +135,14 @@ async def test_happy_path_completes_and_writes_report() -> None:
 class _Exporter:
     kind = ArtifactKind.REPORT
 
-    def __init__(self, result: bytes | None, *, delay: float = 0.0) -> None:
-        self._result, self._delay = result, delay
+    def __init__(
+        self,
+        result: bytes | None,
+        *,
+        delay: float = 0.0,
+        kind: ArtifactKind = ArtifactKind.REPORT,
+    ) -> None:
+        self._result, self._delay, self.kind = result, delay, kind
 
     def build(self, ctx: ExportContext) -> bytes | None:
         time.sleep(self._delay)
@@ -179,6 +185,21 @@ async def test_an_exporter_that_never_finishes_ends_the_job_and_refunds(
     assert "report export took too long" in (outcome.error or "")
     assert h.uow.reports.created == []
     assert h.ledger("refund") == [1]
+
+
+@pytest.mark.asyncio
+async def test_a_commented_file_that_never_finishes_does_not_cost_the_customer_the_report(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("editta.services.jobs.EXPORT_TIMEOUT_SECONDS", 0.05)
+    slow = _Exporter(b"extra", delay=0.5, kind=ArtifactKind.ANNOTATED_MANUSCRIPT)
+    h = Harness(exporters=(_Exporter(b"file"), slow))
+
+    outcome = await h.runner.run(h.claimed())
+
+    assert outcome.kind is JobOutcomeKind.COMPLETED
+    assert [r["kind"] for r in h.uow.reports.created] == [ArtifactKind.REPORT]
+    assert h.ledger("refund") == []
 
 
 @pytest.mark.asyncio

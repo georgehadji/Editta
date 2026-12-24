@@ -108,22 +108,21 @@ def _only_text(run: Run) -> bool:
     return len(kids) == 1 and kids[0].tag == qn("w:t")
 
 
-def _split_at(paragraph: Paragraph, offset: int) -> None:
-    for segment in _segments(paragraph) or []:
-        if segment.start < offset < segment.end and segment.run is not None:
-            element = segment.run._r
-            text_element = element.find(qn("w:t"))
-            text = text_element.text or ""
-            cut = offset - segment.start
-            right = copy.deepcopy(element)
-            for marker in right.findall(qn("w:lastRenderedPageBreak")):
-                right.remove(marker)  # the break belongs before the left half's text only
-            element.addnext(right)
-            right_text = right.find(qn("w:t"))
-            text_element.text, right_text.text = text[:cut], text[cut:]
-            for node in (text_element, right_text):
-                node.set(qn("xml:space"), "preserve")
-            return
+def _split_run(run: Run, paragraph: Paragraph, cut: int) -> Run:
+    """Cut a run (`_only_text`) after `cut` characters: it keeps the left part, and the new
+    run after it, returned, holds the rest."""
+    element = run._r
+    text_element = element.find(qn("w:t"))
+    text = text_element.text or ""
+    right = copy.deepcopy(element)
+    for marker in right.findall(qn("w:lastRenderedPageBreak")):
+        right.remove(marker)  # the break belongs before the left half's text only
+    element.addnext(right)
+    right_text = right.find(qn("w:t"))
+    text_element.text, right_text.text = text[:cut], text[cut:]
+    for node in (text_element, right_text):
+        node.set(qn("xml:space"), "preserve")
+    return Run(right, paragraph)
 
 
 def _runs_for_span(paragraph: Paragraph, start: int, end: int) -> list[Run] | None:
@@ -139,14 +138,13 @@ def _runs_for_span(paragraph: Paragraph, start: int, end: int) -> list[Run] | No
     for segment, cut in ((first, start > first.start), (last, end < last.end)):
         if cut and (segment.run is None or not _only_text(segment.run)):
             return None
-    _split_at(paragraph, end)
-    _split_at(paragraph, start)
-    runs = [
-        s.run
-        for s in _segments(paragraph) or []
-        if s.run is not None and s.end > s.start and s.start >= start and s.end <= end
-    ]
-    return runs or None
+    # The segments are read once: this runs per comment, over every run of the paragraph.
+    runs = [s.run for s in covered if s.run is not None]
+    if end < last.end:
+        _split_run(runs[-1], paragraph, end - last.start)
+    if start > first.start:
+        runs[0] = _split_run(runs[0], paragraph, start - first.start)
+    return runs
 
 
 class AnnotatedManuscriptBuilder:
