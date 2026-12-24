@@ -24,6 +24,7 @@ from editta.domain.models import (
 from editta.domain.states import CUSTOMER_FAILURE, JobState, retry_delay_seconds
 from editta.observability import configure_logging
 from editta.services.jobs import DEFAULT_EXPORTERS, JobRunner, _pass_checkpoint_key
+from tests.adapters.pdf_factory import text_pdf
 from tests.fakes import FailureRule, FakeLLMClient
 from tests.services.fakes import FakeBlobStore, FakeJobUnitOfWork, _PassResultRecord
 
@@ -589,3 +590,16 @@ async def test_refund_returns_the_reserved_amount_not_todays_price() -> None:
 
     assert outcome.kind is JobOutcomeKind.DEAD
     assert h.ledger("refund") == [2]
+
+
+@pytest.mark.asyncio
+async def test_a_damaged_pdf_dies_at_once_as_the_customers_input() -> None:
+    h = Harness()
+    h.uow.manuscripts.seed(h.tenant_id, h.manuscript_id, blob_key="raw/essay", title="essay.pdf")
+    h.blobs.seed("raw/essay", text_pdf([["One line."]]).replace(b"trailer\n<<", b"trailer"))
+
+    outcome = await h.runner.run(h.claimed())
+
+    assert outcome.kind is JobOutcomeKind.DEAD, outcome
+    assert h.ledger("refund") == [1]
+    assert h.job.failure_kind == CUSTOMER_FAILURE  # type: ignore[attr-defined]

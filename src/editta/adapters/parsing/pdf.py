@@ -12,7 +12,6 @@ import io
 import re
 
 from pypdf import PdfReader
-from pypdf.errors import PdfReadError
 
 from editta.domain.errors import ParseError
 from editta.domain.models import ManuscriptText
@@ -32,10 +31,11 @@ def extract_pdf(data: bytes, filename: str) -> ManuscriptText:
     """Extraction only. Callers must have run validate_upload (parse_manuscript does)."""
     try:
         reader = PdfReader(io.BytesIO(data), strict=False)
-    except (PdfReadError, ValueError, OSError) as exc:
+        encrypted = reader.is_encrypted
+    except Exception as exc:  # a damaged file also makes pypdf raise TypeError and others
         raise ParseError("failed to parse .pdf") from exc
 
-    if reader.is_encrypted:
+    if encrypted:
         raise ParseError("encrypted or password-protected PDFs are not accepted")
     try:
         page_count = len(reader.pages)

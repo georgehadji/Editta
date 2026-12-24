@@ -181,3 +181,24 @@ def test_anchored_and_locatable_never_disagree() -> None:
     for quote in quotes:
         located = locate_quote(quote, mapped) is not None
         assert is_quote_anchored(quote, source) == located, quote
+
+
+@pytest.mark.parametrize("typo", ["λόγοσ", "αθήνα"])  # wrong final sigma; lowercase name
+def test_a_typo_that_only_case_folding_makes_common_still_anchors(typo: str) -> None:
+    source = "Ο λόγος στην Αθήνα. Ο λόγος για την Αθήνα. Εδώ λόγοσ και αθήνα."
+    assert is_quote_anchored(typo, source)
+    assert _located(typo, source) == typo
+
+
+def test_a_word_repeated_as_written_does_not_anchor_whatever_its_case() -> None:
+    assert not is_quote_anchored("λόγος", "Ο λόγος, ο λόγος, ο ΛΟΓΟΣ, Λόγος.")
+    assert not is_quote_anchored("λόγοΣ", "Ο λόγος, ο λόγος.")
+
+
+def test_a_long_quote_in_another_case_still_anchors() -> None:
+    assert is_quote_anchored("ΣΤΟ ΔΕΎΤΕΡΟ ΚΕΦΆΛΑΙΟ ΥΠΆΡΧΕΙ ΈΝΑ ΛΆΘΟΣ", BOOK)
+
+
+def test_a_letter_that_grows_in_lowercase_does_not_shift_the_place() -> None:
+    source = "İİİ. Στο δεύτερο κεφάλαιο υπάρχει ένα λάθος εδώ."
+    assert _located("δεύτερο κεφάλαιο υπάρχει ένα", source) == "δεύτερο κεφάλαιο υπάρχει ένα"

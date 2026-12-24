@@ -15,11 +15,13 @@ What "anchored" means: the quote identifies one passage of the manuscript.
     A single misspelled word still anchors, because typos are almost always unique.
 
 Both sides are normalized first, folding what models routinely "correct" when they
-quote: NFC (precomposed vs combining accents), whitespace, case, quotation marks
+quote: NFC (precomposed vs combining accents), whitespace, quotation marks
 (« » “ ” „ → "), apostrophes, dashes, words hyphenated across PDF line breaks, and
 punctuation at the quote's edges. Accents are deliberately NOT folded: a missing
 accent is exactly what Greek typo findings point at ("κειμενο" vs "κείμενο"), and
-folding it would turn a unique typo into a common word.
+folding it would turn a unique typo into a common word. Case is folded only when the
+quote as written is not unique: a wrong final sigma ("λόγοσ") or a lowercase name
+("αθήνα") is such a typo too.
 """
 
 import re
@@ -70,7 +72,7 @@ _EDGE_PUNCTUATION = " .,;:!?·\u0387\"'…()[]-"
 def normalize_text(text: str) -> str:
     text = unicodedata.normalize("NFC", text)
     text = _LINE_BREAK_HYPHEN.sub(r"\1\2", text)
-    text = text.translate(_FOLD).casefold()
+    text = text.translate(_FOLD)
     return _WHITESPACE.sub(" ", text).strip()
 
 
@@ -98,8 +100,14 @@ def _locate(quote: str, source: str, threshold: float) -> tuple[int, int] | None
     if len(quote) < FUZZY_MIN_CHARS:
         # Whole-word occurrences: "ναι" must not count the "ναι" inside "είναι".
         pattern = rf"(?<!\w){re.escape(quote)}(?!\w)"
-        found = list(islice(re.finditer(pattern, source), 2))
-        return found[0].span() if len(found) == 1 else None
+        for flags in (0, re.IGNORECASE):
+            found = list(islice(re.finditer(pattern, source, flags), 2))
+            if len(found) == 1:
+                return found[0].span()
+        return None
+    folded = source.lower()
+    if len(folded) == len(source):  # else (a Turkish "İ") offsets would shift: match as written
+        quote, source = quote.lower(), folded
     alignment = fuzz.partial_ratio_alignment(quote, source)
     if alignment is not None and alignment.score / 100 >= threshold:
         return alignment.dest_start, alignment.dest_end
@@ -144,17 +152,6 @@ def normalize_with_map(text: str) -> MappedText:
     )
 
     text = text.translate(_FOLD)  # one character to one character
-    folded = text.casefold()
-    if len(folded) != len(text):  # something expanded (ß -> ss): redo it one at a time
-        pieces: list[str] = []
-        new_starts, new_ends = array("I"), array("I")
-        for ch, s, e in zip(text, starts, ends, strict=True):
-            piece = ch.casefold()
-            pieces.append(piece)
-            new_starts.extend([s] * len(piece))
-            new_ends.extend([e] * len(piece))
-        folded, starts, ends = "".join(pieces), new_starts, new_ends
-    text = folded
 
     # Whitespace runs collapse to one space that spans the whole run.
     out: list[str] = []

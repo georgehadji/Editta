@@ -246,3 +246,36 @@ def test_a_parser_error_message_never_carries_the_parsers_own_text(
         parse_manuscript(text_pdf([["anything"]]), "a.pdf")
 
     assert "secret" not in str(raised.value)
+
+
+# --- text that tracked changes took away ---------------------------------------------
+
+_REVISION = 'w:id="1" w:author="A" w:date="2026-01-01T00:00:00Z"'
+
+
+def test_parse_docx_reads_moved_text_only_where_it_was_moved_to() -> None:
+    data = _docx_with_paragraph(
+        f"<w:moveTo {_W} {_REVISION}><w:r><w:t>Moved. </w:t></w:r></w:moveTo>",
+        f"<w:r {_W}><w:t>Stays.</w:t></w:r>",
+        f"<w:moveFrom {_W} {_REVISION}><w:r><w:t>Moved. </w:t></w:r></w:moveFrom>",
+    )
+
+    assert parse_manuscript(data, "essay.docx").text == "Moved. Stays."
+
+
+def test_parse_docx_ignores_a_deleted_tab() -> None:
+    data = _docx_with_paragraph(
+        f"<w:r {_W}><w:t>one</w:t></w:r>",
+        f"<w:del {_W} {_REVISION}><w:r><w:tab/></w:r></w:del>",
+        f"<w:r {_W}><w:t>word</w:t></w:r>",
+    )
+
+    assert parse_manuscript(data, "essay.docx").text == "oneword"
+
+
+def test_parse_pdf_reports_a_damaged_trailer_as_a_parse_error() -> None:
+    """pypdf raises AttributeError here, not one of its own errors."""
+    pdf = text_pdf([["First page line."]]).replace(b"trailer\n<<", b"trailer")
+
+    with pytest.raises(ParseError, match=r"failed to parse \.pdf"):
+        parse_manuscript(pdf, "essay.pdf")

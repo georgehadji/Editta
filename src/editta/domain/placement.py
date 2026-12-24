@@ -11,7 +11,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from editta.domain.models import Finding
-from editta.domain.quotes import locate_quote, normalize_text, normalize_with_map
+from editta.domain.quotes import FUZZY_MIN_CHARS, locate_quote, normalize_text, normalize_with_map
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,6 +36,7 @@ def place_findings(paragraph_texts: Sequence[str], findings: Sequence[Finding]) 
     if mapped.text != normalize_text(joined):  # the two normalizers disagree: trust neither
         return PlacementResult(placed=(), unplaced=tuple(range(len(findings))))
 
+    folded = mapped.text.lower()
     starts: list[int] = []
     offset = 0
     for text in paragraph_texts:
@@ -48,6 +49,10 @@ def place_findings(paragraph_texts: Sequence[str], findings: Sequence[Finding]) 
         span = locate_quote(finding.quote, mapped)
         if span is None:
             unplaced.append(index)
+            continue
+        passage = normalize_text(joined[span.start : span.end]).lower()
+        if len(passage) >= FUZZY_MIN_CHARS and folded.count(passage) > 1:
+            unplaced.append(index)  # a long quote may repeat: which one is meant?
             continue
         paragraph = bisect_right(starts, span.start) - 1  # the paragraph it starts in
         base = starts[paragraph]
