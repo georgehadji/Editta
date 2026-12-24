@@ -20,6 +20,7 @@ import json
 from typing import Any, Final, TypeVar
 
 import httpx2 as httpx
+import structlog
 from anthropic import transform_schema
 from pydantic import BaseModel, ValidationError
 
@@ -45,6 +46,8 @@ from editta.domain.errors import LLMError, LLMRequestRejected, LLMTimeout
 from editta.domain.models import CachePolicy, LLMResult, LLMUsage, PromptParts
 
 T = TypeVar("T", bound=BaseModel)
+
+logger = structlog.get_logger(__name__)
 
 API_URL: Final = "https://openrouter.ai/api/v1/chat/completions"
 OPENROUTER_MODELS: Final = {
@@ -146,7 +149,8 @@ def parse_usage(usage: dict[str, Any]) -> LLMUsage:
 
 class OpenRouterLLMClient:
     """LLMClient over OpenRouter. Token counts come from Anthropic's free count_tokens
-    when `token_counter` is given; otherwise from a conservative byte estimate."""
+    when `token_counter` is given; without it, or when it fails, from a conservative byte
+    estimate."""
 
     def __init__(
         self,
@@ -169,7 +173,11 @@ class OpenRouterLLMClient:
 
     async def count_tokens(self, parts: PromptParts, *, model: str) -> int:
         if self._token_counter is not None:
-            return await self._token_counter.count_tokens(parts, model=model)
+            try:
+                return await self._token_counter.count_tokens(parts, model=model)
+            except LLMError as exc:
+                # OpenRouter serves the calls, so an Anthropic failure must not stop the job.
+                logger.warning("llm.token_count_estimated", error=str(exc))
         # shortcut: OpenRouter has no token-count endpoint. UTF-8 bytes / 2 over-counts
         # polytonic Greek by ~15% and English ~2x (safe for the budget guardrail); set
         # EDITTA_ANTHROPIC_API_KEY too for exact, free counts.

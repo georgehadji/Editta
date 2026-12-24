@@ -384,6 +384,23 @@ async def test_byte_estimate_over_counts_greek_when_no_anthropic_key() -> None:
     assert estimate >= 0.9 * len(greek.manuscript_block)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error", [LLMRequestRejected("401"), LLMError("503")])
+async def test_failed_anthropic_count_falls_back_to_byte_estimate(
+    monkeypatch: pytest.MonkeyPatch, error: LLMError
+) -> None:
+    client = build_llm_client(anthropic_api_key="a", openrouter_api_key="o")
+    assert isinstance(client, OpenRouterLLMClient)
+
+    async def fail(*args: Any, **kwargs: Any) -> int:
+        raise error
+
+    monkeypatch.setattr(client._token_counter, "count_tokens", fail)
+
+    estimate = await OpenRouterLLMClient("or-key").count_tokens(PARTS, model=OPUS)
+    assert await client.count_tokens(PARTS, model=OPUS) == estimate
+
+
 def test_factory_prefers_openrouter_and_keeps_anthropic_for_counting() -> None:
     both = build_llm_client(anthropic_api_key="a", openrouter_api_key="o")
     assert isinstance(both, OpenRouterLLMClient)
