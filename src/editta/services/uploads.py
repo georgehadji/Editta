@@ -73,8 +73,8 @@ async def submit_manuscript(
     # Store first, lock second: the upload to object storage is the slow part, and
     # the lock should be held for milliseconds, not for the whole transfer.
     blob_key = manuscript_blob_key(tenant_id, uuid4())
-    await blobs.put(blob_key, single_chunk(data))
     try:
+        await blobs.put(blob_key, single_chunk(data))
         if not await tenants.lock(tenant_id):
             raise EdittaError(f"tenant {tenant_id} not found")
         require_credits(await ledger.balance(tenant_id), job_cost_credits)
@@ -97,7 +97,8 @@ async def submit_manuscript(
         )
     except Exception:
         # Refused or failed: no row will point at the blob, so the retention sweep could
-        # never delete it. Keep nothing of the manuscript.
+        # never delete it. Keep nothing of the manuscript. That includes a failed put: the
+        # store may have kept the object and lost only its reply.
         try:
             await blobs.delete_prefix(blob_key)
         except Exception:
