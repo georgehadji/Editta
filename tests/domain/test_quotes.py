@@ -1,4 +1,5 @@
 import random
+import time
 
 import pytest
 
@@ -202,3 +203,17 @@ def test_a_long_quote_in_another_case_still_anchors() -> None:
 def test_a_letter_that_grows_in_lowercase_does_not_shift_the_place() -> None:
     source = "İİİ. Στο δεύτερο κεφάλαιο υπάρχει ένα λάθος εδώ."
     assert _located("δεύτερο κεφάλαιο υπάρχει ένα", source) == "δεύτερο κεφάλαιο υπάρχει ένα"
+
+
+def test_a_long_run_of_line_breaks_after_a_hyphen_is_normalized_in_linear_time() -> None:
+    """It runs on the worker's event loop: quadratic time here stops the lease heartbeat."""
+    text = "λ-" + "\n" * 60_000 + "-"  # took 17 s when the pattern had two `\\s*`
+    started = time.perf_counter()
+
+    assert normalize_text(text) == "λ- -"
+    assert time.perf_counter() - started < 5
+
+
+@pytest.mark.parametrize("gap", ["\n", " \n", "\n ", "\r\n", " \t\n\n \n", "\u00a0\n\u2028"])
+def test_a_word_hyphenated_across_a_break_is_joined_whatever_the_whitespace(gap: str) -> None:
+    assert normalize_text(f"κεφά-{gap}λαιο") == "κεφάλαιο"

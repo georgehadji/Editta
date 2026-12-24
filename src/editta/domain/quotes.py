@@ -40,7 +40,9 @@ QUOTE_MATCH_THRESHOLD = 0.9
 FUZZY_MIN_CHARS = 24
 
 _WHITESPACE = re.compile(r"\s+")
-_LINE_BREAK_HYPHEN = re.compile(r"(\w)-\s*\n\s*(\w)")
+# `[^\S\n]*` and not `\s*`: two `\s*` around the break try every split of a long run of
+# line breaks, and a crafted file then holds the interpreter for hours.
+_LINE_BREAK_HYPHEN = re.compile(r"(\w)-[^\S\n]*\n\s*(\w)")
 _FOLD = str.maketrans(
     {
         "«": '"',
@@ -108,8 +110,11 @@ def _locate(quote: str, source: str, threshold: float) -> tuple[int, int] | None
     folded = source.lower()
     if len(folded) == len(source):  # else (a Turkish "İ") offsets would shift: match as written
         quote, source = quote.lower(), folded
-    alignment = fuzz.partial_ratio_alignment(quote, source)
-    if alignment is not None and alignment.score / 100 >= threshold:
+    exact = source.find(quote)  # most quotes are verbatim, and the fuzzy scan is far slower
+    if exact >= 0:
+        return exact, exact + len(quote)
+    alignment = fuzz.partial_ratio_alignment(quote, source, score_cutoff=threshold * 100)
+    if alignment is not None:
         return alignment.dest_start, alignment.dest_end
     return None
 

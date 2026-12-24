@@ -398,6 +398,10 @@ class JobRunner:
                     asyncio.to_thread(exporter.build, context), timeout=EXPORT_TIMEOUT_SECONDS
                 )
             except TimeoutError as exc:
+                if exporter.kind is not ArtifactKind.REPORT:
+                    # The report is what the customer paid for; a missing extra never costs it.
+                    logger.warning("export.timed_out", kind=exporter.kind.value)
+                    continue
                 raise EdittaError(f"{exporter.kind.value} export took too long") from exc
             if data is None:  # does not apply to this job
                 continue
