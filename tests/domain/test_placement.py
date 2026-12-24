@@ -47,3 +47,15 @@ def test_no_paragraphs_places_nothing() -> None:
     result = place_findings([], [_finding("κάτι")])
     assert result.placed == ()
     assert result.unplaced == (0,)
+
+
+def test_a_long_quote_that_occurs_twice_is_not_placed() -> None:
+    quote = "όπως αναφέρθηκε και στο προηγούμενο κεφάλαιο"
+    texts = [f"Πρώτα, {quote}, ναι.", f"Μετά, {quote.upper()}, όχι.", "Τέλος."]
+    assert place_findings(texts, [_finding(quote)]).unplaced == (0,)
+    assert len(place_findings(texts[1:], [_finding(quote)]).placed) == 1
+
+
+def test_a_short_quote_inside_longer_words_is_still_placed() -> None:
+    result = place_findings(["Είναι σαφές. Ναι."], [_finding("ναι")])
+    assert [(p.start, p.end) for p in result.placed] == [(13, 16)]

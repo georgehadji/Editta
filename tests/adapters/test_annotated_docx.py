@@ -394,3 +394,20 @@ def test_a_quote_in_a_table_cell_is_commented_in_that_cell() -> None:
     assert out is not None
     assert _commented_text(docx.Document(io.BytesIO(out)).element.body) == ["ένα σφάλμα"]
     assert _all_text(out) == _all_text(source)
+
+
+def test_a_comment_after_moved_away_text_still_sits_on_the_quoted_words() -> None:
+    document = docx.Document()
+    paragraph = document.add_paragraph()
+    for xml in (
+        f'<w:moveFrom {_W} w:id="1" w:author="A" w:date="2026-01-01T00:00:00Z">'
+        "<w:r><w:t>Έφυγε από εδώ. </w:t></w:r></w:moveFrom>",
+        f"<w:r {_W}><w:t>Μένει ένα σφάλμα εδώ.</w:t></w:r>",
+    ):
+        paragraph._p.append(parse_xml(xml))
+    source = _save(document)
+    out = AnnotatedManuscriptExporter().build(_context(source, [_finding("ένα σφάλμα")]))
+
+    assert out is not None
+    assert _commented_text(docx.Document(io.BytesIO(out)).paragraphs[0]._p) == ["ένα σφάλμα"]
+    assert _all_text(out) == _all_text(source)

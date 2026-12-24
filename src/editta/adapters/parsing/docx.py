@@ -23,15 +23,18 @@ def _outside_text_boxes(tag: str, root: Any) -> list[Any]:
 
 def run_elements(element: Any) -> list[Any]:
     """Every run under `element`, in order, wherever Word nested it: directly, or inside a
-    tracked insertion, a content control, a field, a hyperlink or a smart tag."""
-    return _outside_text_boxes("w:r", element)
+    tracked insertion, a content control, a field, a hyperlink or a smart tag. Not the runs
+    a tracked change took away: Word keeps the old copy of moved text in ordinary `w:t`."""
+    gone = (qn("w:moveFrom"), qn("w:del"))
+    runs = _outside_text_boxes("w:r", element)
+    return [r for r in runs if next(r.iterancestors(*gone), None) is None]
 
 
 def paragraph_text(paragraph: Paragraph) -> str:
     """The paragraph's text as the author sees it: tracked insertions count, tracked
-    deletions (`w:delText`) do not. python-docx's own `Paragraph.text` skips everything
-    that is not a direct run or hyperlink, so a document typed under Track Changes or
-    filled through content controls would read as nearly empty."""
+    deletions and the old place of moved text do not. python-docx's own `Paragraph.text`
+    skips everything that is not a direct run or hyperlink, so a document typed under Track
+    Changes or filled through content controls would read as nearly empty."""
     return "".join(run.text for run in run_elements(paragraph._p))
 
 
