@@ -1,4 +1,5 @@
 import io
+from collections.abc import AsyncIterator
 from uuid import uuid4
 
 import docx
@@ -175,3 +176,23 @@ async def test_a_failed_cleanup_logs_the_orphan_and_keeps_the_original_error(
         await deps.submit(_docx(), "essay.docx")
 
     assert [entry["event"] for entry in logs] == ["upload.orphan_blob"]
+
+
+async def test_a_put_that_stores_the_blob_but_fails_leaves_no_blob(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Object storage can keep the object and lose the reply (timeout, dropped connection):
+    put raises, no row is written, and the retention sweep could never find the blob."""
+    deps = Deps()
+    store = deps.blobs.put
+
+    async def reply_lost(key: str, data: AsyncIterator[bytes]) -> None:
+        await store(key, data)
+        raise OSError("connection closed before the reply")
+
+    monkeypatch.setattr(deps.blobs, "put", reply_lost)
+
+    with pytest.raises(OSError, match="connection closed"):
+        await deps.submit(_docx(), "essay.docx")
+
+    assert deps.blobs._data == {}
