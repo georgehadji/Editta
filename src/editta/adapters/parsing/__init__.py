@@ -10,7 +10,12 @@ from types import MappingProxyType
 
 from editta.adapters.parsing.docx import extract_docx
 from editta.adapters.parsing.pdf import extract_pdf
-from editta.adapters.parsing.safety import ManuscriptFormat, sanitize_filename, validate_upload
+from editta.adapters.parsing.safety import (
+    ManuscriptFormat,
+    reject_long_mark_runs,
+    sanitize_filename,
+    validate_upload,
+)
 from editta.domain.models import ManuscriptText
 
 Extractor = Callable[[bytes, str], ManuscriptText]
@@ -25,7 +30,9 @@ EXTRACTORS: Mapping[ManuscriptFormat, Extractor] = MappingProxyType(
 
 def parse_manuscript(data: bytes, filename: str) -> ManuscriptText:
     manuscript_format = validate_upload(data, filename)
-    return EXTRACTORS[manuscript_format](data, filename)
+    manuscript = EXTRACTORS[manuscript_format](data, filename)
+    reject_long_mark_runs(manuscript.text)
+    return manuscript
 
 
 __all__ = [
