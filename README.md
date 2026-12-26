@@ -46,6 +46,7 @@ command line; the admin then invites others (`POST /auth/invite`):
 ```bash
 editta create-tenant --name "Εκδόσεις Πόλις" --admin-email owner@polis.gr
 editta add-user --tenant <tenant-id> --email editor@polis.gr --role editor   # operator use
+editta remove-user --tenant <tenant-id> --email editor@polis.gr   # ends their sessions; also the way to change a role
 editta grant-credits --tenant <tenant-id> --credits 5   # a pilot, or without Stripe
 ```
 

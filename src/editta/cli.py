@@ -3,6 +3,7 @@
   editta analyze manuscript.(docx|pdf) -o report.docx   run the pipeline locally
   editta create-tenant --name NAME --admin-email EMAIL  provision a tenant + first admin
   editta add-user --tenant ID --email EMAIL [--role R]  operator: add/restore a user
+  editta remove-user --tenant ID --email EMAIL          operator: remove a user, end sessions
   editta grant-credits --tenant ID --credits N          operator: credits without Stripe
 
 Access is invite-only (services/accounts.py): nobody can sign in to a tenant until an
@@ -70,6 +71,12 @@ def main() -> None:
     add_user.add_argument("--email", required=True)
     add_user.add_argument("--role", choices=("admin", "editor"), default="editor")
 
+    remove_user = subparsers.add_parser(
+        "remove-user", help="operator: remove a user from a tenant and end their sessions"
+    )
+    remove_user.add_argument("--tenant", required=True, type=UUID)
+    remove_user.add_argument("--email", required=True)
+
     grant = subparsers.add_parser(
         "grant-credits", help="operator: give (or, negative, take back) credits outside Stripe"
     )
@@ -89,6 +96,7 @@ def main() -> None:
         "analyze": _analyze,
         "create-tenant": _create_tenant,
         "add-user": _add_user,
+        "remove-user": _remove_user,
         "grant-credits": _grant_credits,
         "jobs": _jobs,
     }
@@ -156,7 +164,21 @@ def _add_user(args: argparse.Namespace) -> None:
             )
         )
     )
+    if user.role != args.role:
+        raise EdittaError(
+            f"{user.email} already exists as {user.role}, and the role was not changed; "
+            f"to change it, run remove-user and then add-user"
+        )
     print(f"{user.email} added to tenant {user.tenant_id} as {user.role}")
+
+
+def _remove_user(args: argparse.Namespace) -> None:
+    email = asyncio.run(
+        _with_accounts(
+            lambda accounts: accounts.remove_user(tenant_id=args.tenant, email=args.email)
+        )
+    )
+    print(f"{email} removed from tenant {args.tenant}; their sessions have ended")
 
 
 def _grant_credits(args: argparse.Namespace) -> None:

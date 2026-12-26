@@ -90,3 +90,14 @@ async def test_a_recipient_with_a_newline_cannot_inject_headers(smtp: type[_Fake
         )
 
     assert smtp.instances == []  # nothing was sent
+
+
+@pytest.mark.asyncio
+async def test_a_greek_domain_is_addressed_in_ascii(smtp: type[_FakeSMTP]) -> None:
+    """smtplib refuses a non-ASCII recipient unless the server offers SMTPUTF8. The final
+    sigma has to survive: the stdlib codec would address a different domain."""
+    await _sender().send_magic_link(to_email="info@εκδόσεις.ελ", link_url="https://x.test")
+
+    message = smtp.instances[0].sent
+    assert message is not None
+    assert message["To"] == "info@xn--pxabbqc5ce5e.xn--qxam"

@@ -358,8 +358,8 @@ class FakeUserRepo:
         user.last_login_at = now
         return True
 
-    def remove(self, tenant_id: UUID, email: str) -> None:
-        del self._by_email[(tenant_id, email)]
+    async def delete(self, tenant_id: UUID, email: str) -> bool:
+        return self._by_email.pop((tenant_id, email), None) is not None
 
 
 class RecordingEmailSender:
