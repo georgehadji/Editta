@@ -81,7 +81,7 @@ writes states through `_set_state` (`services/jobs.py:215`).
 
 | From | To | Trigger | Where | Guard | Enforced by |
 |---|---|---|---|---|---|
-| (new) | `pending` | Upload creates the job | `adapters/persistence/repositories.py:158`, `services/uploads.py:87` | none | DB (default) |
+| (new) | `pending` | Upload creates the job | `adapters/persistence/repositories.py:166`, `services/uploads.py:87` | none | DB (default) |
 | any unfinished | `parsing` | Run starts, or a resume after a retry or a crash | `services/jobs.py:237` | Lease held; from-state in `ALLOWED_FROM` | DB |
 | `parsing` | `analyzing` | Source parsed | `services/jobs.py:262` | Same | DB |
 | `analyzing` | `synthesizing` | All analysis passes checkpointed | `services/jobs.py:294` | Same | DB |
@@ -93,7 +93,7 @@ writes states through `_set_state` (`services/jobs.py:215`).
 | `completed`, `dead` | nothing | Never | | `ALLOWED_FROM` has no entry that lists them | DB |
 
 **How a write is fenced.** `set_state_if_owned`
-(`adapters/persistence/repositories.py:185-225`) puts the lease and the from-state in one
+(`adapters/persistence/repositories.py:193-233`) puts the lease and the from-state in one
 `WHERE`. If no row matches, one follow-up `SELECT` tells the two cases apart:
 `IllegalJobTransition` (the worker holds the lease, the move is forbidden) or `LeaseLost`
 (it no longer holds the lease). `IllegalJobTransition` is a subclass of `LeaseLost`
@@ -105,7 +105,7 @@ and a backoff of 60 s, 120 s, 240 s, up to 30 min (`domain/states.py:47-76`).
 **What people see.**
 
 - Users: the phase from SM-4, not the raw state.
-- Operators: `editta jobs --tenant <id>` (`cli.py:192`) prints phase, raw state, attempt and
+- Operators: `editta jobs --tenant <id>` (`cli.py:214`) prints phase, raw state, attempt and
   lease. The ops check alerts on dead jobs and on a job that waits too long
   (`worker/ops_check.py:27-43`).
 - Agents: `GET /jobs/{job_id}` returns the raw `state` plus `phase`, `terminal`,
@@ -151,7 +151,7 @@ The worker calls these in `worker/main.py:131-181`. Claims go round-robin across
 **What people see.**
 
 - Users: nothing directly. A `backing_off` job shows as `retrying` (SM-4).
-- Operators: the `lease` column of `editta jobs` (`cli.py:225`). The ops check counts a job
+- Operators: the `lease` column of `editta jobs` (`cli.py:247`). The ops check counts a job
   as waiting when it is not terminal and its lease is free or expired
   (`adapters/queue/postgres.py:77-89`).
 - Agents: the same CLI with `--json`.
@@ -166,7 +166,7 @@ The worker calls these in `worker/main.py:131-181`. Claims go round-robin across
 | From | To | Trigger | Where | Guard | Enforced by |
 |---|---|---|---|---|---|
 | `NULL` | `customer` | Job dies on a `ParseError` or `BudgetExceeded` | `services/jobs.py:423-424`, `:447` | Terminal failure only | code |
-| any | `NULL` | A later state write without an error clears it | `adapters/persistence/repositories.py:209` | Lease held | DB |
+| any | `NULL` | A later state write without an error clears it | `adapters/persistence/repositories.py:217` | Lease held | DB |
 | (set) | (set) | A retry writes `error` and keeps `pending` | `services/jobs.py:426-432` | Retryable, attempts left | code |
 
 Only `dead` jobs can carry `customer`: `ck_job_failure_kind`
@@ -225,7 +225,7 @@ An unknown state never raises (`domain/job_view.py:102-105`).
 |---|---|
 | Dashboard and polling fragment | `api/routes/web.py:357` |
 | JSON status | `api/routes/manuscripts.py:93`, fields in `api/schemas.py:64-76` |
-| CLI | `cli.py:219` |
+| CLI | `cli.py:241` |
 
 **What people see.**
 
@@ -267,12 +267,12 @@ only "spent" is stored, as `users.last_login_at`.
 
 | From | To | Trigger | Where | Guard | Enforced by |
 |---|---|---|---|---|---|
-| (none) | issued | Sign-in link requested for a known email | `services/accounts.py:143-160`, `:194-196` | Account exists; rate limit `10/minute` | code |
-| issued | checked | User opens the link (no sign-in yet) | `api/routes/web.py:153-193`, `services/accounts.py:162-182` | Signature, 900 s age, tenant match, `last_login_at < issued_at` | code |
+| (none) | issued | Sign-in link requested for a known email | `services/accounts.py:179-199`, `:233-235` | Account exists; rate limit `10/minute` | code |
+| issued | checked | User opens the link (no sign-in yet) | `api/routes/web.py:153-193`, `services/accounts.py:201-221` | Signature, 900 s age, tenant match, `last_login_at < issued_at` | code |
 | checked | spent | User confirms | `api/routes/web.py:196-217`, `adapters/persistence/repositories.py:85-101` | One conditional `UPDATE` | DB |
 | issued | spent | JSON API verify | `api/routes/auth.py:62-71` | Same | DB |
-| issued | expired | More than 900 s | `services/accounts.py:35`, `:203-204` | none | code |
-| issued | invalid | Bad signature, wrong tenant, no account | `services/accounts.py:168-173`, `:205-206` | none | code |
+| issued | expired | More than 900 s | `services/accounts.py:38`, `:242-243` | none | code |
+| issued | invalid | Bad signature, wrong tenant, no account | `services/accounts.py:207-212`, `:244-245` | none | code |
 
 Browser errors render `login.html` with the reason and keep the 401 status
 (`web.py:98-108`). The JSON API keeps `{"detail": ...}`.
@@ -306,22 +306,22 @@ browser, then confirm".
 ## SM-8  Session
 
 **States.** none, valid, expired, invalid, account no longer active. The session is a signed
-cookie valid for 30 days (`services/accounts.py:36`). There is no server-side store.
+cookie valid for 30 days (`services/accounts.py:39`). There is no server-side store.
 
 | From | To | Trigger | Where | Guard | Enforced by |
 |---|---|---|---|---|---|
-| none | valid | Sign-in confirmed | `api/routes/web.py:219-238`, `services/accounts.py:209-211` | SM-6 and SM-7 passed | code |
-| valid | expired | 30 days pass | `services/accounts.py:216-217` | none | code |
-| valid | invalid | Signature fails | `services/accounts.py:218-219` | none | code |
-| valid | no longer active | User row gone, or email changed | `services/accounts.py:184-189` | none | code |
+| none | valid | Sign-in confirmed | `api/routes/web.py:219-238`, `services/accounts.py:248-250` | SM-6 and SM-7 passed | code |
+| valid | expired | 30 days pass | `services/accounts.py:255-256` | none | code |
+| valid | invalid | Signature fails | `services/accounts.py:257-258` | none | code |
+| valid | no longer active | User row gone, or email changed | `services/accounts.py:223-228` | none | code |
 | valid | none | Sign out (cookies deleted) | `api/routes/web.py:243-260` | CSRF header | code |
 
 A request with no valid session gets a 401 (`api/deps.py:79-88`). On a signed-in page
 (`/t/{tenant}/...`) a browser GET gets a 303 to the sign-in page, and an htmx request gets
 `HX-Redirect` (`api/main.py:57-75`). The JSON API keeps the 401.
 
-**Shortcut.** Nothing revokes a single session. Removing the user revokes all of that
-user's sessions.
+**Shortcut.** Nothing revokes a single session. Removing the user (`editta
+remove-user`) revokes all of that user's sessions.
 
 **What people see.** Users land on the sign-in page. Agents get 401 JSON.
 
@@ -333,22 +333,26 @@ user's sessions.
 
 | From | To | Trigger | Where | Guard | Enforced by |
 |---|---|---|---|---|---|
-| (none) | invited | Admin invite or operator command | `services/accounts.py:119-139`, `adapters/persistence/repositories.py:63-75` | Admin role for invites; `role` in `ROLES` (also `ck_user_role`, `tables.py:38`) | code, DB |
+| (none) | invited | Admin invite or operator command | `services/accounts.py:146-166`, `adapters/persistence/repositories.py:63-75` | Admin role for invites; `role` in `ROLES` (also `ck_user_role`, `tables.py:38`) | code, DB |
 | invited | active | First sign-in confirmed | `adapters/persistence/repositories.py:85-101` | SM-6 | DB |
-| invited, active | same | Invite again | `services/accounts.py:136-139` | Existing user is returned as is | code |
+| invited, active | same | Invite again | `services/accounts.py:163-166` | Existing user is returned as is | code |
+| invited, active | (none) | Operator removes the user | `services/accounts.py:168-175`, `adapters/persistence/repositories.py:103-109` | none | code |
 
 A second invite keeps the old role. The response says so: `role_applied` is false when the
 requested role was not applied (`api/routes/auth.py:98-116`).
 
-**What people see.** Admins see `role_applied` in the invite response. Operators and users
-see nothing else.
+`editta add-user` fails instead when the existing user has another role. To change a role,
+remove the user and add them again.
+
+**What people see.** Admins see `role_applied` in the invite response. Operators see the
+outcome of `add-user` and `remove-user`. Users see nothing.
 
 ---
 
 ## SM-10  Credit reservation
 
 **States.** none, reserved, refunded. Each is the existence of a ledger row; the balance is
-the sum of `delta` (`adapters/persistence/repositories.py:375`).
+the sum of `delta` (`adapters/persistence/repositories.py:383`).
 
 | From | To | Trigger | Where | Guard | Enforced by |
 |---|---|---|---|---|---|
@@ -356,7 +360,7 @@ the sum of `delta` (`adapters/persistence/repositories.py:375`).
 | reserved | refunded | Job dies, key `job:{id}:refund` | `services/jobs.py:452-460`, key at `domain/credits.py:25` | Same transaction as `dead`; refunds the reserved amount | DB |
 
 `append_once` is `ON CONFLICT DO NOTHING` on `idempotency_key`
-(`adapters/persistence/repositories.py:331-363`), so a replay changes nothing. A `completed`
+(`adapters/persistence/repositories.py:339-371`), so a replay changes nothing. A `completed`
 job keeps its reservation: that is the charge.
 
 **What people see.** Users: the balance on the dashboard and "credit refunded" on failed
@@ -371,7 +375,7 @@ jobs. Operators: the `credit_ledger` table.
 | From | To | Trigger | Where | Guard | Enforced by |
 |---|---|---|---|---|---|
 | none | credited | Stripe webhook for a paid Checkout Session | `api/routes/billing.py:62-86`, `services/billing.py:80-101` | Signature valid; tenant known; one credit per session; key `stripe-session:{checkout_session_id}` | DB |
-| credited | credited | Any later event for the same session | `api/routes/billing.py:74-75`, `:80-86` | `has_purchase` (`adapters/persistence/repositories.py:365`), then the unique key | DB |
+| credited | credited | Any later event for the same session | `api/routes/billing.py:74-75`, `:80-86` | `has_purchase` (`adapters/persistence/repositories.py:373`), then the unique key | DB |
 
 **Shortcut.** `has_purchase` only protects rows that were keyed by event id before the key
 change. Delete it three days after that deploy (comment at `api/routes/billing.py:72-73`).
@@ -392,8 +396,8 @@ logs and `billing.*` warnings.
 
 | From | To | Trigger | Where | Guard | Enforced by |
 |---|---|---|---|---|---|
-| (none) | `uploaded` | Upload | `adapters/persistence/repositories.py:108`, `services/uploads.py:81` | none | DB (default) |
-| `uploaded` | `purged` | Retention sweep | `adapters/persistence/repositories.py:145-151`, `services/retention.py:104` | `retention_until` passed | DB |
+| (none) | `uploaded` | Upload | `adapters/persistence/repositories.py:116`, `services/uploads.py:81` | none | DB (default) |
+| `uploaded` | `purged` | Retention sweep | `adapters/persistence/repositories.py:153-159`, `services/retention.py:104` | `retention_until` passed | DB |
 
 `status` and `blob_key` describe one fact: `ck_manuscript_purged_blob` requires
 `(status = 'purged') = (blob_key = '')` (`infra/migrations/versions/0010_state_checks.py:49`).
@@ -416,8 +420,8 @@ the job (`services/jobs.py:402`).
 
 | From | To | Trigger | Where | Guard | Enforced by |
 |---|---|---|---|---|---|
-| none | available | Job reaches `completed` | `services/jobs.py:319-322`, `adapters/persistence/repositories.py:294-305` | Same transaction as `completed`; unique `(job_id, kind)` | DB |
-| available | none | Retention purge | `adapters/persistence/repositories.py:320-322`, `services/retention.py:103` | none | DB |
+| none | available | Job reaches `completed` | `services/jobs.py:319-322`, `adapters/persistence/repositories.py:302-313` | Same transaction as `completed`; unique `(job_id, kind)` | DB |
+| available | none | Retention purge | `adapters/persistence/repositories.py:328-330`, `services/retention.py:103` | none | DB |
 
 `kind` is limited by `ck_report_kind` (`infra/migrations/versions/0010_state_checks.py:51`).
 The download route validates the kind against the enum (`api/routes/web.py:398-425`). A
@@ -559,7 +563,7 @@ sweep if the log line ever appears.
 
 | From | To | Trigger | Where | Guard | Enforced by |
 |---|---|---|---|---|---|
-| live | expired | Time passes | `adapters/persistence/repositories.py:137-143` | `retention_until < now`, `status != purged` | DB (query) |
+| live | expired | Time passes | `adapters/persistence/repositories.py:145-151` | `retention_until < now`, `status != purged` | DB (query) |
 | expired | purged | Sweep: delete blobs, then rows, then mark purged | `services/retention.py:84-104` | Blobs first, so a failure leaves work for the next run; each manuscript is independent | code |
 
 The sweep is run by cron through `worker/retention.py:53-76` and exits 1 if any manuscript

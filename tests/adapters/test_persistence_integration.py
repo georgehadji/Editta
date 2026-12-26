@@ -52,11 +52,12 @@ from editta.domain.errors import (
     InsufficientCredits,
     LeaseLost,
     LLMError,
+    NotFound,
     ParseError,
 )
 from editta.domain.models import JobOutcomeKind, PromptParts
 from editta.domain.states import JobState
-from editta.services.accounts import AccountService
+from editta.services.accounts import AccountService, InvalidSession
 from editta.services.jobs import JobRunner
 from editta.services.retention import purge_expired
 from editta.services.uploads import submit_manuscript
@@ -783,6 +784,28 @@ async def test_invite_only_login_works_under_forced_rls(
     async with UnitOfWork(pg_session_factory).begin(admin.tenant_id) as session:
         users = UserRepository(session)
         assert await users.get_by_email(admin.tenant_id, "stranger@example.org") is None
+
+
+@pytest.mark.asyncio
+async def test_removing_a_user_ends_their_session_under_forced_rls(
+    pg_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    accounts = _accounts(pg_session_factory)
+    admin = await accounts.bootstrap_tenant(name="Εκδόσεις", admin_email="owner@polis.gr")
+    other = await accounts.bootstrap_tenant(name="Άλλες", admin_email="owner@polis.gr")
+    cookie, other_cookie = (
+        accounts.issue_session_cookie(tenant_id=u.tenant_id, user_id=u.user_id, email=u.email)
+        for u in (admin, other)
+    )
+
+    await accounts.remove_user(tenant_id=admin.tenant_id, email="Owner@Polis.gr")
+
+    with pytest.raises(InvalidSession, match="no longer active"):
+        await accounts.authenticate_session(cookie)
+    with pytest.raises(NotFound):
+        await accounts.remove_user(tenant_id=admin.tenant_id, email="owner@polis.gr")
+    # The same address in another tenant is a different account.
+    assert (await accounts.authenticate_session(other_cookie)).user_id == other.user_id
 
 
 @pytest.mark.asyncio

@@ -15,22 +15,25 @@ let anyone who knew a tenant's id read its unpublished manuscripts.
     A link works once: confirming it records the sign-in time, and a link issued before
     that time is refused.
   * `authenticate_session` re-checks the account on every request: removing a user
-    revokes their sessions instead of leaving a 30-day cookie valid.
+    (`remove_user`, the `editta remove-user` CLI) revokes their sessions instead of
+    leaving a 30-day cookie valid.
 
 Every user lookup runs inside a tenant-scoped transaction (`UserStore`), so these
 pre-authentication paths are subject to row-level security like everything else.
 """
 
+import re
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from uuid import UUID
 
+from email_validator import EmailNotValidError, validate_email
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 
 from editta.adapters.persistence.repositories import TenantRepository, UserRepository
-from editta.domain.errors import EdittaError, PermissionDenied
+from editta.domain.errors import EdittaError, NotFound, PermissionDenied
 
 MAGIC_LINK_MAX_AGE_SECONDS = 900
 SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 30
@@ -38,11 +41,16 @@ _MAGIC_LINK_SALT = "magic-link"
 _SESSION_SALT = "session-cookie"
 
 ROLES = frozenset({"admin", "editor"})
+_EMAIL_SHAPE = re.compile(r"[^@\s]+@[^@\s]+")
 
 # Opens one tenant-scoped (RLS) transaction with a UserRepository bound to it.
 UserStore = Callable[[UUID], AbstractAsyncContextManager[UserRepository]]
 # Opens one transaction with a TenantRepository (the tenants table has no RLS).
 TenantStore = Callable[[], AbstractAsyncContextManager[TenantRepository]]
+
+
+class InvalidEmail(EdittaError):
+    pass
 
 
 class InvalidMagicLink(EdittaError):
@@ -84,7 +92,18 @@ class AuthenticatedUser:
 
 
 def normalize_email(email: str) -> str:
-    return email.strip().lower()
+    """The one spelling an account is stored and looked up under. A domain has two:
+    browsers submit `παράδειγμα.ελ` as `xn--...`, while people and the JSON API write it
+    in Unicode. Plain addresses skip the library, which refuses `dev@localhost`."""
+    cleaned = email.strip().lower()
+    if not _EMAIL_SHAPE.fullmatch(cleaned):
+        raise InvalidEmail(f"not a valid email address: {email!r}")
+    if cleaned.isascii() and "xn--" not in cleaned:
+        return cleaned
+    try:
+        return validate_email(cleaned, check_deliverability=False).normalized.lower()
+    except EmailNotValidError as exc:
+        raise InvalidEmail(f"not a valid email address: {email!r}") from exc
 
 
 def login_link(base_url: str, tenant_id: UUID, token: str) -> str:
@@ -111,10 +130,18 @@ class AccountService:
         over HTTP."""
         if self._tenants is None:
             raise EdittaError("tenant provisioning is not configured")
+        admin_email = normalize_email(admin_email)  # before the tenant exists
         async with self._tenants() as tenants:
             tenant = await tenants.create(name=name)
             tenant_id = tenant.id
-        return await self.provision_user(tenant_id=tenant_id, email=admin_email, role="admin")
+        try:
+            return await self.provision_user(tenant_id=tenant_id, email=admin_email, role="admin")
+        except Exception as exc:
+            # The tenant is committed. Name it, so a retry does not create a second one.
+            raise EdittaError(
+                f"tenant {tenant_id} was created but its admin was not; finish with: "
+                f"editta add-user --tenant {tenant_id} --email {admin_email} --role admin"
+            ) from exc
 
     async def invite_user(
         self, *, actor: AuthenticatedUser, email: str, role: str = "editor"
@@ -138,6 +165,15 @@ class AccountService:
                 user = await users.create(tenant_id=tenant_id, email=email, role=role)
             return AuthenticatedUser(tenant_id, user.id, user.email, user.role)
 
+    async def remove_user(self, *, tenant_id: UUID, email: str) -> str:
+        """Delete an account, which ends its sessions and unused sign-in links. Returns
+        the address removed. Operator-only (CLI): no authorization check."""
+        email = normalize_email(email)
+        async with self._users(tenant_id) as users:
+            if not await users.delete(tenant_id, email):
+                raise NotFound(f"no user {email} in tenant {tenant_id}")
+        return email
+
     # --- login ----------------------------------------------------------------------
 
     async def request_login(
@@ -151,7 +187,10 @@ class AccountService:
         delivery failures revealed which emails have accounts). Callers must never put
         the link in an HTTP response outside local development.
         """
-        email = normalize_email(email)
+        try:
+            email = normalize_email(email)
+        except InvalidEmail:
+            return None  # no account can have it; answer as for any unknown address
         async with self._users(tenant_id) as users:
             user = await users.get_by_email(tenant_id, email)
         if user is None:

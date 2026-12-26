@@ -275,7 +275,7 @@ def test_removed_user_loses_access_on_the_next_request(
     client: TestClient, harness: Harness
 ) -> None:
     _login(client, harness)
-    harness.users.remove(TENANT_ID, EDITOR)
+    asyncio.run(harness.users.delete(TENANT_ID, EDITOR))
 
     response = client.get(f"/manuscripts/jobs/{uuid4()}")
 

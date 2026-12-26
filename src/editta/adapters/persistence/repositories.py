@@ -100,6 +100,14 @@ class UserRepository:
         updated: int = result.rowcount  # type: ignore[attr-defined]
         return updated == 1
 
+    async def delete(self, tenant_id: UUID, email: str) -> bool:
+        """True if the user existed. No other table references users."""
+        result = await self._session.execute(
+            delete(User).where(User.tenant_id == tenant_id, User.email == email)
+        )
+        deleted: int = result.rowcount  # type: ignore[attr-defined]
+        return deleted == 1
+
 
 class ManuscriptRepository:
     def __init__(self, session: AsyncSession) -> None:
