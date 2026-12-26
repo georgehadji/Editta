@@ -17,6 +17,8 @@ MAX_UPLOAD_BYTES = 25 * 1024 * 1024
 MAX_DECOMPRESSED_BYTES = 100 * 1024 * 1024
 MAX_ZIP_ENTRIES = 2000
 MAX_FILENAME_CHARS = 200
+# Real text stacks a handful of marks on a letter, decorative text a few dozen.
+MAX_COMBINING_MARKS_IN_A_ROW = 1000
 
 _DOCX_MAGIC = b"PK\x03\x04"
 _PDF_MAGIC = b"%PDF"
@@ -69,6 +71,24 @@ def sanitize_filename(filename: str) -> str:
     if dot and 0 < len(ext) <= 10:
         return f"{stem[: MAX_FILENAME_CHARS - len(ext) - 1]}.{ext}"
     return cleaned[:MAX_FILENAME_CHARS]
+
+
+def reject_long_mark_runs(text: str) -> None:
+    """Unicode normalization sorts each run of combining marks in quadratic time, holding
+    the interpreter lock: a 38 KB .docx with one long run froze the worker for over a
+    minute. Refused, not cut, so offsets still match the author's file."""
+    # The mark's decomposition decides, not the mark: U+0F73, U+0F75 and U+0F81 report
+    # class 0 but decompose into marks that are sorted with the rest.
+    marks = "".join(
+        ch for ch in set(text) if unicodedata.combining(unicodedata.normalize("NFD", ch)[0])
+    )
+    if marks and any(
+        run.end() - run.start() > MAX_COMBINING_MARKS_IN_A_ROW
+        for run in re.finditer(f"[{re.escape(marks)}]+", text)
+    ):
+        raise ParseError(
+            f"text has more than {MAX_COMBINING_MARKS_IN_A_ROW} accent marks on one character"
+        )
 
 
 def _validate_zip_container(data: bytes) -> None:

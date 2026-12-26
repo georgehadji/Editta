@@ -9,6 +9,7 @@ from docx.oxml.ns import nsdecls
 from editta.adapters.parsing import EXTRACTORS, parse_manuscript
 from editta.adapters.parsing import pdf as pdf_module
 from editta.adapters.parsing.safety import (
+    MAX_COMBINING_MARKS_IN_A_ROW,
     MAX_UPLOAD_BYTES,
     ManuscriptFormat,
     sanitize_filename,
@@ -279,3 +280,23 @@ def test_parse_pdf_reports_a_damaged_trailer_as_a_parse_error() -> None:
 
     with pytest.raises(ParseError, match=r"failed to parse \.pdf"):
         parse_manuscript(pdf, "essay.pdf")
+
+
+# --- runs of combining marks, which freeze Unicode normalization ----------------------
+
+
+@pytest.mark.parametrize(
+    "marks",
+    [
+        "\u0301\u0316",  # two classes, so normalization has to sort them
+        "\u0f73\u0f75",  # class 0 themselves, but decompose into marks
+    ],
+)
+def test_parse_manuscript_rejects_a_long_run_of_combining_marks(marks: str) -> None:
+    run = marks * (MAX_COMBINING_MARKS_IN_A_ROW // 2)
+
+    with pytest.raises(ParseError, match="accent marks"):
+        parse_manuscript(_build_docx_bytes(["Text a" + run + marks[0]]), "essay.docx")
+
+    accepted = parse_manuscript(_build_docx_bytes(["Text a" + run + "b" + run]), "essay.docx")
+    assert accepted.text == "Text a" + run + "b" + run

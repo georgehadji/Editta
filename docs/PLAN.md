@@ -239,6 +239,7 @@ Manuscripts are unpublished intellectual property — confidentiality is the pro
 **Upload hardening (`adapters/parsing/safety.py`):**
 - Size cap (25 MB), MIME check by magic bytes (not extension), reject `.docm`/macro containers.
 - Zip-bomb guard: max decompressed size 100 MB, max archive entries 2,000, no path traversal on entry names.
+- Text with more than 1,000 combining marks in a row is refused: Unicode normalization sorts such a run in quadratic time and froze the worker.
 - Files stored under UUID keys (`{tenant}/manuscripts/{uuid}/source`); original filename kept only as DB metadata (sanitized, `parsing.sanitize_filename`). Format is dispatched on the *detected* type (`parsing.parse_manuscript`); PDFs need a text layer (no OCR).
 
 **Prompt-injection defense (manuscripts are untrusted input):**
